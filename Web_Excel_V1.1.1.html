@@ -611,6 +611,9 @@ body.dark-mode .memo-modal-close {color:#e4e8ee}
 #dbToast.success {background:#246346}
 #dbToast.error {background:#913e3e}
 
+/* URL 셀: 원래 글자색을 유지하고 밑줄로 링크를 표시 */
+table.excel-grid td a.cell-link { color:inherit; text-decoration:underline; cursor:pointer; }
+table.excel-grid td a.cell-link:hover { text-decoration-thickness:2px; }
 </style>
 </head>
 <body>
@@ -1336,7 +1339,7 @@ function renderGrid() {
 
       const memoClass = (cell.memo && cell.memo.trim() !== '') ? ' has-memo' : '';
 
-      html += `<td id="cell_${r}_${c}" data-r="${r}" data-c="${c}"${colspanAttr} class="${memoClass}" style="${styleStr}">${escapeHtml(disp)}</td>`;
+      html += `<td id="cell_${r}_${c}" data-r="${r}" data-c="${c}"${colspanAttr} class="${memoClass}" style="${styleStr}">${renderCellContent(cell, disp)}</td>`;
     }
     html += '</tr>';
   }
@@ -1345,6 +1348,21 @@ function renderGrid() {
 
   attachGridEvents();
   updateSelectionUI();
+}
+
+function renderCellContent(cell, disp) {
+  const label = escapeHtml(disp);
+  if (cell.memo || typeof cell.raw !== 'string') return label;
+  const raw = cell.raw.trim();
+  if (!/^(https?:\/\/|www\.)\S+$/i.test(raw)) return label;
+  try {
+    const url = new URL(/^www\./i.test(raw) ? 'https://' + raw : raw);
+    if (!['http:', 'https:'].includes(url.protocol)) return label;
+    const href = escapeHtml(url.href).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    return `<a class="cell-link" href="${href}" target="_blank" rel="noopener noreferrer" title="새 탭에서 열기 · 셀 편집은 Enter">${label}</a>`;
+  } catch (_) {
+    return label;
+  }
 }
 
 function escapeHtml(str) {
@@ -1410,6 +1428,13 @@ function insertCellRefIntoFormula(clickedKey) {
 function attachGridEvents() {
   const table = document.getElementById('excelGrid');
 
+  table.onclick = (e) => {
+    const link = e.target.closest('a.cell-link');
+    if (!link) return;
+    // Ctrl+클릭은 기존 비연속 셀 선택, 수식 입력 중에는 셀 참조를 우선합니다.
+    if (e.ctrlKey || e.metaKey || isCurrentlyTypingFormula()) e.preventDefault();
+  };
+
   table.onmousedown = (e) => {
     if (e.button !== 0) return;
     const td = e.target.closest('td');
@@ -1439,6 +1464,12 @@ function attachGridEvents() {
       return;
     }
     selectCell(r, baseCol);
+    // 링크를 눌러도 셀을 선택하되, 브라우저 포커스는 링크로 이동시키지 않습니다.
+    if (e.target.closest('a.cell-link')) {
+      e.preventDefault();
+      isDragging = false;
+      return;
+    }
     isDragging = true;
 
     if (cell && cell.memo && cell.memo.trim() !== '') {
@@ -1461,6 +1492,7 @@ function attachGridEvents() {
   table.ondblclick = (e) => {
     const td = e.target.closest('td');
     if (!td) return;
+    if (e.target.closest('a.cell-link')) return;
     const r = parseInt(td.dataset.r, 10);
     const c = parseInt(td.dataset.c, 10);
     startEditing(r, c);
